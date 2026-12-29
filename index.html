@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>مدن السعودية ثلاثية الأبعاد</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/cesium@1.133.0/Build/Cesium/Widgets/widgets.css">
+<script src="https://cdn.jsdelivr.net/npm/cesium@1.133.0/Build/Cesium/Cesium.js"></script>
+<style>
+html,body,#v{margin:0;height:100%;overflow:hidden;font:15px system-ui,sans-serif}
+.p{position:fixed;z-index:5;background:#0d262ce6;color:#fff;border-radius:12px;padding:8px}
+#ui{top:52px;right:8px;width:min(360px,90%);max-height:65%;overflow:auto}
+#key{top:30%;right:8%;left:8%}
+button,input[type=password]{font:inherit;padding:8px 10px;margin:3px;border-radius:8px;border:0}
+button.on{background:#4fc3b7}
+#t{width:calc(100% - 30px);direction:ltr}
+label{display:flex;gap:8px;align-items:center;margin:6px 0}label input{flex:1}
+summary{font-weight:bold;padding:4px}
+</style></head><body>
+<div id="v" dir="ltr"></div>
+<details class="p" id="ui" hidden open><summary>التحكم</summary>
+<div id="cities"></div>
+<div id="stats"></div>
+<label>الضريبة<input id="tax" type="range" min="0" max="20" value="6"></label>
+<label>الخدمات<input id="srv" type="range" min="0" max="100" value="50"></label>
+<div id="tools"></div>
+<div id="msg">للبحث عن أي مكان اضغط العدسة فوق.</div>
+</details>
+<div class="p" id="key">الصق مفتاح Cesium ion:<input id="t" type="password" autocomplete="off"><button id="go">تشغيل</button><div id="err"></div></div>
+<script>
+const $=i=>document.getElementById(i),say=s=>$('msg').textContent=s;
+const load=k=>{try{return localStorage.getItem(k)}catch(e){}},save=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+const places=[['الخبر',50.215,26.285,2200],['الدمام',50.1033,26.4344,2800],['القطيف',50.0089,26.565,2200],['الرياض',46.6753,24.7114,2500],['جدة',39.1728,21.4858,3000],['مكة',39.8262,21.4225,1500],['المدينة',39.6111,24.4672,1500]];
+const builds={hospital:['🏥 مستشفى',60],school:['🏫 مدرسة',30],park:['🌳 حديقة',10],homes:['🏘️ حي سكني',40],souq:['🛍️ سوق تراثي',25],palms:['🌴 واحة نخيل',8]};
+let viewer,mode=null,path=[],cars=[],dots,line;
+let g={money:500,pop:100000,happy:70,hospital:0,school:0,park:0,homes:0,souq:0,palms:0,list:[]};
+try{Object.assign(g,JSON.parse(load('city')||'{}'))}catch(e){}
+function button(host,text,fn){const b=document.createElement('button');b.textContent=text;b.onclick=()=>fn(b);$(host).append(b);return b}
+function setMode(m,b){mode=m;document.querySelectorAll('#tools button').forEach(x=>x.classList.toggle('on',x===b))}
+function show(){$('stats').textContent=`الخزينة ${Math.round(g.money)} مليون | السكان ${Math.round(g.pop).toLocaleString('ar')} | السعادة ${Math.round(g.happy)}%`}
+function shape(k,lon,lat,h){
+  const C=Cesium.Color,col=x=>C.fromCssColorString(x);
+  const at=(x,y,z)=>Cesium.Cartesian3.fromRadians(lon+x/(6378137*Math.cos(lat)),lat+y/6378137,h+z);
+  const box=(x,y,w,d,t,c,z=0)=>viewer.entities.add({position:at(x,y,z+t/2),box:{dimensions:new Cesium.Cartesian3(w,d,t),material:col(c)}});
+  const palm=(x,y)=>{viewer.entities.add({position:at(x,y,4),cylinder:{length:8,topRadius:.4,bottomRadius:.6,material:col('#7a5b3c')}});viewer.entities.add({position:at(x,y,9),ellipsoid:{radii:new Cesium.Cartesian3(3.5,3.5,1.5),material:col('#3f7a32')}})};
+  if(k==='homes')for(let x=-30;x<=30;x+=30)for(let y=-30;y<=30;y+=30){box(x,y,18,18,8,'#e6d5b5');box(x-3,y-3,9,9,3,'#f4efe3',8)}
+  else if(k==='souq'){for(let x=-24;x<=24;x+=16)for(const y of[-12,12]){box(x,y,13,14,6,'#c9a06c');box(x,y,5,5,5,'#a9814f',6)}box(0,0,62,7,.5,'#8d6b4a',6)}
+  else if(k==='hospital'){box(0,0,60,26,20,'#f4f4f0');box(-18,-24,22,24,12,'#9fc3d1');box(8,0,14,4,1,'#c0202a',20);box(8,0,4,14,1.2,'#c0202a',20)}
+  else if(k==='school'){box(0,18,56,14,10,'#e3cfa8');box(-21,-6,14,34,10,'#e3cfa8');box(8,-8,34,28,.6,'#a8503a')}
+  else{box(0,0,70,70,.5,k==='park'?'#5b8c3e':'#8b7a4e');if(k==='park')box(0,0,20,20,.8,'#2e86a8');
+    for(let x=-28;x<=28;x+=14)for(let y=-28;y<=28;y+=14)if(k==='palms'||Math.abs(x)>14||Math.abs(y)>14)palm(x,y)}
+  viewer.entities.add({position:at(0,0,35),label:{text:builds[k][0],font:'18px sans-serif',showBackground:true,disableDepthTestDistance:Number.POSITIVE_INFINITY}});
+}
+let busy=false;
+async function developAll(){
+  if(busy)return;
+  if(g.full)return say('القطيف مطوّرة. اضغط «امسح» للبدء من جديد.');
+  busy=true;say('انتظر، جاري تطوير القطيف...');fly(['',50.0089,26.565,1800]);
+  try{
+    const plan=['souq','park','homes','hospital','palms','school','homes','park','palms','homes','school','souq','homes','palms','park','homes'];
+    const pts=plan.map((k,i)=>Cesium.Cartographic.fromDegrees(50.0089+(i%4-1.5)*.0022,26.565+(Math.floor(i/4)-1.5)*.002));
+    await viewer.scene.sampleHeightMostDetailed(pts);
+    plan.forEach((k,i)=>{const c=pts[i];if(c.height===undefined)return;
+      const item=[k,c.longitude,c.latitude,c.height];g.list.push(item);shape(...item);g[k]++;if(k==='homes')g.pop+=500});
+    g.full=true;g.happy=Math.min(100,g.happy+15);show();save('city',JSON.stringify(g));say('تم تطوير القطيف.');
+  }catch(e){say('ما قدرت أطوّر: '+(e.message||e))}
+  busy=false;
+}
+function month(){
+  const tax=+$('tax').value,srv=+$('srv').value;
+  const goal=Math.max(0,Math.min(100,45+srv*.3+g.hospital*5+g.school*4+g.park*3+g.homes+g.souq*4+g.palms*3-tax*1.8));
+  g.happy+=(goal-g.happy)*.2;g.pop=Math.max(0,g.pop+(g.happy-55)*30);
+  g.money+=g.pop*tax/40000+g.souq*3+g.palms*.5-srv*.2-g.hospital*1.5-g.school-g.park*.3;
+  show();save('city',JSON.stringify(g));
+}
+function fly([,lon,lat,range]){
+  viewer.camera.flyToBoundingSphere(new Cesium.BoundingSphere(Cesium.Cartesian3.fromDegrees(lon,lat,20),1),{offset:new Cesium.HeadingPitchRange(0,Cesium.Math.toRadians(-35),range),duration:3});
+}
+function raise(p,h){const c=Cesium.Cartographic.fromCartesian(p);return Cesium.Cartesian3.fromRadians(c.longitude,c.latitude,c.height+h)}
+function tap(e){
+  if(!mode)return;
+  const p=viewer.scene.pickPosition(e.position);
+  if(!p)return say('قرّب أكثر واضغط على الأرض.');
+  if(mode==='road'){
+    path.push(raise(p,3));
+    viewer.entities.add({position:path[path.length-1],point:{pixelSize:10,color:Cesium.Color.CYAN}});
+    return say('نقاط الشارع: '+path.length+'. كمّل ثم اضغط «شغّل السيارات».');
+  }
+  const [name,cost]=builds[mode];
+  if(g.money<cost)return say('الميزانية ما تكفي.');
+  g.money-=cost;g[mode]++;
+  const c=Cesium.Cartographic.fromCartesian(p),item=[mode,c.longitude,c.latitude,c.height];
+  g.list.push(item);shape(...item);if(mode==='homes')g.pop+=500;
+  show();save('city',JSON.stringify(g));say('تم بناء '+name);
+}
+function drive(){
+  if(path.length<2)return say('اضغط «ارسم شارع» وحدد نقطتين على الأقل.');
+  const len=[0];for(let i=1;i<path.length;i++)len.push(len[i-1]+Cesium.Cartesian3.distance(path[i-1],path[i]));
+  const total=len[len.length-1];
+  for(let i=0;i<25&&total>0;i++){
+    const dir=i%2?1:-1;
+    cars.push({path:[...path],len,total,dir,d:Math.random()*total,s:8+Math.random()*10,
+      dot:dots.add({pixelSize:8,color:i%3?Cesium.Color.WHITE:Cesium.Color.ORANGE,outlineWidth:2,outlineColor:Cesium.Color.BLACK,position:path[0]})});
+  }
+  path=[];setMode(null);say('السيارات تمشي على الخط اللي رسمته.');
+}
+function clearAll(){viewer.entities.removeAll();g.list=[];g.full=false;for(const k in builds)g[k]=0;save('city',JSON.stringify(g));dots.removeAll();cars=[];path=[];setMode(null)}
+async function start(token){
+  $('err').textContent='جاري التحميل...';
+  try{
+    Cesium.Ion.defaultAccessToken=token;
+    const tiles=await Cesium.Cesium3DTileset.fromIonAssetId(2275207);
+    viewer=new Cesium.Viewer('v',{globe:false,geocoder:Cesium.IonGeocodeProviderType.GOOGLE,baseLayerPicker:false,timeline:false,animation:false,homeButton:false,sceneModePicker:false,navigationHelpButton:false,fullscreenButton:false,infoBox:false,selectionIndicator:false});
+    viewer.scene.primitives.add(tiles);
+    dots=viewer.scene.primitives.add(new Cesium.PointPrimitiveCollection());
+    new Cesium.ScreenSpaceEventHandler(viewer.canvas).setInputAction(tap,Cesium.ScreenSpaceEventType.LEFT_CLICK);
+    let last=performance.now();
+    viewer.scene.preRender.addEventListener(()=>{
+      const now=performance.now(),dt=Math.min((now-last)/1000,.1);last=now;
+      for(const c of cars){
+        c.d=(c.d+c.dir*c.s*dt+c.total)%c.total;
+        let i=1;while(i<c.len.length-1&&c.len[i]<c.d)i++;
+        const f=(c.d-c.len[i-1])/((c.len[i]-c.len[i-1])||1);
+        c.dot.position=Cesium.Cartesian3.lerp(c.path[i-1],c.path[i],f,new Cesium.Cartesian3());
+      }
+    });
+    save('ion',token);$('key').hidden=true;$('ui').hidden=false;
+    places.forEach(p=>button('cities',p[0],()=>fly(p)));
+    for(const k in builds)button('tools',builds[k][0]+' '+builds[k][1]+'م',b=>setMode(k,b));
+    button('tools','ارسم شارع',b=>{path=[];setMode('road',b);say('اضغط على نقاط متتالية فوق الشارع.')});
+    button('tools','شغّل السيارات',drive);
+    button('tools','امسح',clearAll);
+    g.list.forEach(i=>shape(...i));button('cities','⭐ طوّر القطيف',()=>{fly(places[2]);say('اختر مشروعاً ثم اضغط على أرض فاضية.')});
+    button('cities','🚀 طوّر القطيف كلها',developAll);
+    show();setInterval(month,5000);fly(places[2]);
+  }catch(e){$('err').textContent='ما اشتغل: '+(e.message||e)}
+}
+$('go').onclick=()=>start($('t').value.trim());
+if(load('ion'))start(load('ion'));
+</script></body></html>
